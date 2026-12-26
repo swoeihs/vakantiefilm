@@ -1,6 +1,6 @@
 # Vakantiefilm
 
-Losse web-app op https://swoeihs.github.io/vakantiefilm/ die van eigen muziek en videofragmenten een film op het ritme maakt (2 tot 4 minuten).
+Losse web-app op https://swoeihs.github.io/vakantiefilm/ die van eigen muziek en videofragmenten een film op het ritme maakt (30 seconden tot 4 minuten).
 
 - Alles gebeurt in de browser: muziek en video's worden niet geüpload (Content-Security-Policy staat geen verbindingen naar buiten toe). Alleen de code staat in deze repo.
 - Muziek: tempo, beats, eerste tel van de maat, energie en secties (`js/beats.js`).
