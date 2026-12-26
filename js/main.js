@@ -1,6 +1,7 @@
 import { analyseerMuziek } from './beats.js';
 import { analyseerClip, analyseerFoto, scoorClips } from './clips.js';
 import { kiesLetter, laadLetter, letterNaam } from './lettertype.js';
+import { leesPostvak, wisPostvak } from './postvak.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
 import * as opslag from './opslag.js';
@@ -556,6 +557,41 @@ $('nieuw').addEventListener('click', async () => {
   location.reload();
 });
 
+// bestanden uit het deelmenu van de telefoon toevoegen aan de montage
+async function haalPostvak() {
+  const gedeeld = new URLSearchParams(location.search).get('gedeeld');
+  if (gedeeld) history.replaceState(null, '', location.pathname);
+  try {
+    const { sleutels, files } = await leesPostvak();
+    if (files.length) {
+      const muziek = files.find(isAudio), beelden = files.filter((f) => !isAudio(f));
+      if (muziek) laadMuziek(muziek);
+      neemClips(beelden);
+      await invoerRij;
+      await bewaarRij; // pas wissen als alles in de montage staat
+      await wisPostvak(sleutels);
+      if (gedeeld && beelden.length && !$('clips-melding').textContent) $('clips-melding').textContent = `${beelden.length} gedeeld${beelden.length === 1 ? ' bestand' : 'e bestanden'} ontvangen.`;
+    }
+  } catch (e) { console.warn('postvak', e); }
+  if (gedeeld === 'fout' || gedeeld === 'leeg') {
+    $('clips-melding').textContent = gedeeld === 'fout' ? 'Ontvangen lukte niet, misschien waren het er te veel tegelijk. Deel ze in kleinere groepjes.' : 'Er zijn geen beelden ontvangen. Probeer het opnieuw.';
+    $('clips-melding').classList.add('fouttekst');
+  }
+  if (gedeeld) $('stap-clips').scrollIntoView();
+  return true;
+}
+
+// installeren op het startscherm (Chrome meldt zelf wanneer dat kan)
+let installatie = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installatie = e; $('installeer-balk').hidden = false; });
+window.addEventListener('appinstalled', () => { installatie = null; $('installeer-balk').hidden = true; });
+$('installeer').addEventListener('click', async () => {
+  const vraag = installatie;
+  installatie = null; // de browser staat maar een keer vragen toe
+  $('installeer-balk').hidden = true;
+  await vraag?.prompt();
+});
+
 // vorige montage terugzetten
 async function herstel() {
   const main = document.querySelector('main');
@@ -583,7 +619,9 @@ async function herstel() {
     werkKnoppenBij();
     toonBewaard();
   }
-  await Promise.all([muziek && laadMuziek(muziek, true), analyseerWachtrij()]);
+  const klaar = Promise.all([muziek && laadMuziek(muziek, true), analyseerWachtrij()]);
+  await haalPostvak();
+  await klaar;
   if (st.herstelFilm && !st.plan && st.muziek?.analyse && !bezigMetAnalyse) bouwFilm();
 }
 

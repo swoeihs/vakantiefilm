@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#14110f">
 <title>Vakantiefilm</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/main.js"></script>
@@ -25,6 +26,10 @@
 </header>
 
 <main>
+  <div class="montage-balk" id="installeer-balk" hidden>
+    <span>Zet de app op je startscherm, dan kun je er beelden vanuit Google Foto's mee delen.</span>
+    <button id="installeer" type="button">Installeer op startscherm</button>
+  </div>
   <div class="montage-balk" id="montage-balk" hidden>
     <span id="montage-status" role="status"></span>
     <span class="montage-knoppen">
@@ -62,6 +67,12 @@
         <li>Open <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Google Foto's</a> en selecteer je video's en foto's.</li>
         <li>Kies rechtsboven ⋮ en dan Downloaden.</li>
         <li>Sleep de download hierheen. Een zip hoef je niet uit te pakken.</li>
+      </ol>
+      <p>Op een Android-telefoon gaat het via Delen:</p>
+      <ol>
+        <li>Tik bovenaan op Installeer op startscherm. Zie je die knop niet, kies dan in Chrome ⋮ en Toevoegen aan startscherm, en dan Installeren.</li>
+        <li>Open je album in Google Foto's en selecteer de beelden.</li>
+        <li>Kies Delen en dan Vakantiefilm. Staat die er niet bij, kijk dan onder Meer.</li>
       </ol>
     </details>
     <p class="clips-melding" id="clips-melding" role="status"></p>
