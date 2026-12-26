@@ -410,7 +410,7 @@ function bouwFilm() {
   for (const s of st.plan.segs) if (s.in.type !== 'begin') typen[s.in.type] = (typen[s.in.type] || 0) + 1;
   const namen = { knip: 'harde knip op de beat', vervaag: 'overvloeien', veeg: 'veeg', zoom: 'zoom', flits: 'flits', dip: 'via zwart' };
   const overg = Object.entries(typen).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n}× ${namen[k]}`).join(', ');
-  $('samenvatting').textContent = `${tijd(st.plan.eind)} lang, ${st.plan.segs.length} shots uit ${st.plan.aantalClips} beelden. Overgangen: ${overg}.` + (st.plan.notities.length ? ` Let op: ${st.plan.notities.join('; ')}.` : '');
+  $('samenvatting').textContent = `${tijd(st.plan.eind)} lang, ${st.plan.segs.length} shots uit ${st.plan.aantalClips} beelden, gemiddeld elke ${(st.plan.eind / st.plan.segs.length).toFixed(1).replace('.', ',')} seconden een nieuw shot. Overgangen: ${overg}.` + (st.plan.notities.length ? ` Let op: ${st.plan.notities.join('; ')}.` : '');
   $('status').textContent = '';
   for (const c of st.clips) werkClipBij(c);
   tekenTijdlijn(0);

@@ -252,7 +252,7 @@ export class Speler {
       if (el._seg !== j) continue;
       const p = klem((t - s.start) / (s.eind - s.start));
       let z = s.kb.z0 + (s.kb.z1 - s.kb.z0) * p;
-      let dx = s.kb.dx * (p - 0.5), dy = s.kb.dy * (p - 0.5);
+      let dx = s.kb.dx * (p - 0.5), dy = s.kb.dy * (p - 0.5) + (s.kb.y || 0);
       let alpha = 1, blur = 0;
       if (s.voor > 0 && t < s.start + s.voor) {
         const q = klem((t - (s.start - s.voor)) / (2 * s.voor));

@@ -19,8 +19,9 @@ function kies(r, gewichten) {
   return Object.keys(gewichten)[0];
 }
 
-const LENGTES = { rustig: [8, 8, 4], gebalanceerd: [8, 4, 2], dynamisch: [4, 2, 1] };
+const LENGTES = { rustig: [8, 4, 4], gebalanceerd: [4, 2, 2], dynamisch: [2, 2, 1] }; // tellen per shot: rustig, middel en druk stuk muziek;
 const OVERLAP = new Set(['vervaag', 'veeg', 'zoom']);
+const FOTO_SHOTS = 2; // een foto mag in twee kaders achter elkaar: heel en dichtbij
 const RAND = 0.2; // seconden die we aan begin en eind van een clip liever niet gebruiken
 
 export function ordenClips(clips, volgorde, seed) {
@@ -38,7 +39,7 @@ export function maakPlan(muziek, alleClips, inst) {
   const clips = ordenClips(alleClips.filter((c) => c.ok && c.gebruik && c.duur >= 0.8), inst.volgorde, inst.seed);
   if (!clips.length) throw new Error("Geen bruikbare video's of foto's");
   const foto = (c) => c.soort === 'foto';
-  const fotoDuur = Math.min(4, Math.max(0.6, LENGTES[inst.stijl][1] * muziek.beatDuur));
+  const fotoDuur = Math.min(4, Math.max(1.2, FOTO_SHOTS * LENGTES[inst.stijl][1] * muziek.beatDuur));
   const bruikbaar = (c) => foto(c) ? fotoDuur : Math.max(0.5, c.duur - 2 * RAND);
   const materiaal = clips.reduce((s, c) => s + bruikbaar(c), 0);
   const notities = [];
@@ -136,7 +137,7 @@ export function maakPlan(muziek, alleClips, inst) {
   const N = segs.length;
   const mediaan = segs.map((s) => s.nodig).sort((a, b) => a - b)[Math.floor(N / 2)];
   const gewicht = (c) => (c.topScore || 0.3) * Math.sqrt(Math.max(1, bruikbaar(c))) * (c.favoriet ? 1.8 : 1);
-  const cap = (c) => foto(c) ? 1 : Math.max(1, Math.floor(bruikbaar(c) / (mediaan + 0.4)));
+  const cap = (c) => foto(c) ? FOTO_SHOTS : Math.max(1, Math.floor(bruikbaar(c) / (mediaan + 0.4)));
   let gekozen = clips;
   if (N < clips.length) {
     const rang = clips.slice().sort((a, b) => (b.favoriet - a.favoriet) || (gewicht(b) - gewicht(a))).slice(0, N);
@@ -157,18 +158,32 @@ export function maakPlan(muziek, alleClips, inst) {
     rest--;
   }
 
+  const tekort = N - gekozen.reduce((s, c) => s + cap(c), 0);
+  if (tekort > N * 0.1) notities.push("er is weinig beeld voor deze lengte, dus sommige shots duren langer of lijken op elkaar; met meer foto's of video's, of een kortere film, wisselt het sneller");
+
   // 5. per clip de beste stukjes (chronologisch binnen de clip)
   let si = 0;
   for (const c of gekozen) {
     const k = aantal.get(c);
     const mijn = segs.slice(si, si + k);
     si += k;
-    if (foto(c)) { // elke foto een keer: extra stukken worden een langer shot
-      const s = mijn[0], z = mijn[k - 1];
-      s.eind = z.eind; s.uit = z.uit; s.na = z.na;
-      s.snelheid = 1; s.bron = 0; s.clip = c;
-      s.nodig = s.eind - s.start + s.voor + s.na;
-      for (const x of mijn.slice(1)) x.weg = true;
+    if (foto(c)) { // hooguit twee kaders per foto: nog meer stukken worden langere shots
+      const half = Math.ceil(k / 2);
+      const delen = k > 1 ? [mijn.slice(0, half), mijn.slice(half)] : [mijn];
+      const dichtbijEerst = r() < 0.35;
+      delen.forEach((deel, i) => {
+        const s = deel[0], z = deel[deel.length - 1];
+        s.eind = z.eind; s.uit = z.uit; s.na = z.na;
+        s.snelheid = 1; s.bron = 0; s.clip = c;
+        s.dichtbij = delen.length > 1 && (i === 0) === dichtbijEerst;
+        for (const x of deel.slice(1)) x.weg = true;
+      });
+      if (delen.length > 1) { // binnen dezelfde foto altijd een harde knip op de beat
+        const a = delen[0][0], b = delen[1][0];
+        a.uit = b.in = { type: 'knip', d: 0 };
+        a.na = b.voor = 0;
+      }
+      for (const [s] of delen) s.nodig = s.eind - s.start + s.voor + s.na;
       continue;
     }
     const L = Math.min(bruikbaar(c), mijn.map((s) => s.nodig).sort((a, b) => a - b)[Math.floor(k / 2)]);
@@ -212,7 +227,11 @@ export function maakPlan(muziek, alleClips, inst) {
     const ang = r() * Math.PI * 2;
     s.kb = { z0, z1, dx: Math.cos(ang) * 0.015, dy: Math.sin(ang) * 0.012 };
     // foto: over het bijgesneden deel schuiven, niet sneller dan prettig kijkt
-    if (foto(s.clip)) s.kb.schuif = (ang < Math.PI ? 1 : -1) * Math.min(0.6, 0.13 * (s.eind - s.start));
+    if (s.dichtbij) { // iets boven het midden, daar staan meestal de gezichten
+      s.kb.z0 *= 1.38; s.kb.z1 *= 1.38;
+      s.kb.y = 0.06;
+    }
+    if (foto(s.clip)) s.kb.schuif = (ang < Math.PI ? 1 : -1) * Math.min(0.6, 0.13 * (s.eind - s.start)) * (s.dichtbij ? 0.35 : 1);
   }
   const pulsen = inst.stijl === 'rustig' ? [] : beats.filter((t, i) => t < eind - 2 && energie[i] > (inst.stijl === 'dynamisch' ? 0.6 : 0.78) && (inst.stijl === 'dynamisch' || isTel1[i]));
 
