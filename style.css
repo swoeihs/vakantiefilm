@@ -128,3 +128,21 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 20px 40px; color: var(--za
 .clips-melding.fouttekst { color: var(--fout); }
 .card { scroll-margin-top: 76px; }
 @media (max-width: 640px) { .montage-balk { position: static; } .card { scroll-margin-top: 8px; } }
+
+/* lettertypen voor de titel, zie fonts/LICENTIE-*.txt */
+@font-face { font-family: 'Titel Strand'; src: url('fonts/pacifico.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Titel Tropisch'; src: url('fonts/shrikhand.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Titel Winter'; src: url('fonts/mountains-of-christmas.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Titel Natuur'; src: url('fonts/amatic-sc.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Titel Roadtrip'; src: url('fonts/yellowtail.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Titel Stad'; src: url('fonts/bebas-neue.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Titel Feest'; src: url('fonts/lilita-one.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Titel Klassiek'; src: url('fonts/playfair-display.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+.segment .lt-strand { font: 400 15px/21px 'Titel Strand', system-ui, sans-serif; }
+.segment .lt-tropisch { font: 400 15px/21px 'Titel Tropisch', system-ui, sans-serif; }
+.segment .lt-winter { font: 700 17px/21px 'Titel Winter', system-ui, sans-serif; }
+.segment .lt-natuur { font: 700 22px/21px 'Titel Natuur', system-ui, sans-serif; }
+.segment .lt-roadtrip { font: 400 18px/21px 'Titel Roadtrip', system-ui, sans-serif; }
+.segment .lt-stad { font: 400 19px/21px 'Titel Stad', system-ui, sans-serif; }
+.segment .lt-feest { font: 400 16px/21px 'Titel Feest', system-ui, sans-serif; }
+.segment .lt-klassiek { font: 700 15px/21px 'Titel Klassiek', system-ui, sans-serif; }

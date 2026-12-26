@@ -1,5 +1,6 @@
 import { analyseerMuziek } from './beats.js';
 import { analyseerClip, analyseerFoto, scoorClips } from './clips.js';
+import { kiesLetter, laadLetter, letterNaam } from './lettertype.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
 import * as opslag from './opslag.js';
@@ -15,7 +16,7 @@ const st = {
   clips: [],
   plan: null,
   seed: (Math.random() * 1e9) | 0,
-  inst: Object.assign({ lengte: 180, stijl: 'gebalanceerd', formaat: 'staand', vullen: true, kwaliteit: 1080, titel: '', kleur: true, volgorde: 'datum' }, JSON.parse(localStorage.getItem(INST_KEY) || '{}')),
+  inst: Object.assign({ lengte: 180, stijl: 'gebalanceerd', formaat: 'staand', vullen: true, kwaliteit: 1080, titel: '', letter: 'auto', kleur: true, volgorde: 'datum' }, JSON.parse(localStorage.getItem(INST_KEY) || '{}')),
 };
 let volgendId = 1;
 // sinds v3 is staand de standaard; een eerder bewaarde keuze voor liggend geldt eenmalig niet meer
@@ -93,6 +94,7 @@ function zetFormulier() {
   document.querySelector(`input[name=formaat][value=${i.formaat}]`).checked = true;
   document.querySelector(`input[name=kwaliteit][value="${i.kwaliteit}"]`).checked = true;
   $('titel').value = i.titel;
+  document.querySelector(`input[name=letter][value=${i.letter || 'auto'}]`).checked = true;
   $('kleur').checked = i.kleur;
   $('vullen').checked = i.vullen;
   $('vullen-veld').hidden = i.formaat !== 'staand';
@@ -106,6 +108,7 @@ function leesFormulier() {
   i.formaat = document.querySelector('input[name=formaat]:checked').value;
   i.kwaliteit = +document.querySelector('input[name=kwaliteit]:checked').value;
   i.titel = $('titel').value;
+  i.letter = document.querySelector('input[name=letter]:checked').value;
   i.kleur = $('kleur').checked;
   i.vullen = $('vullen').checked;
   $('vullen-veld').hidden = i.formaat !== 'staand';
@@ -387,6 +390,21 @@ function werkKnoppenBij() {
 }
 
 // ---------- film ----------
+let letterRonde = 0;
+async function zetLetter(bpm) {
+  const ronde = ++letterRonde;
+  let letter = st.inst.letter, noot = '';
+  if (letter === 'auto') {
+    const k = await kiesLetter(st.clips, bpm);
+    letter = k.letter;
+    noot = `Gekozen: ${letterNaam(letter)} (${k.reden}, ${Math.round(bpm)} bpm). Past het niet, kies dan zelf.`;
+  }
+  await laadLetter(letter);
+  if (ronde !== letterRonde) return;
+  speler.letter = letter;
+  $('letter-noot').textContent = noot;
+  if (!speler.speelt) speler.teken(speler.pos);
+}
 function bouwFilm() {
   const m = st.muziek?.analyse;
   if (!m) return;
@@ -402,6 +420,7 @@ function bouwFilm() {
   bewaar();
   for (const c of st.clips) c.gebruikt = st.plan.segs.filter((s) => s.clip === c).length;
   speler.laad(st.plan, m, st.inst);
+  zetLetter(m.bpm);
   $('film').classList.toggle('staand', st.inst.formaat === 'staand');
   $('stap-film').hidden = false;
   $('groot-play').hidden = false;

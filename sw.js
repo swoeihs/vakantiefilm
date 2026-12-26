@@ -1,6 +1,6 @@
 // Offline gebruik. Muziek en video's komen hier nooit langs: die blijven als lokale blob in de pagina.
-const CACHE = 'vakantiefilm-v6';
-const FILES = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './js/main.js', './js/beats.js', './js/clips.js', './js/plan.js', './js/render.js', './js/opslag.js', './js/invoer.js'];
+const CACHE = 'vakantiefilm-v7';
+const FILES = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './js/main.js', './js/beats.js', './js/clips.js', './js/plan.js', './js/render.js', './js/opslag.js', './js/invoer.js', './js/lettertype.js', './fonts/pacifico.woff2', './fonts/shrikhand.woff2', './fonts/mountains-of-christmas.woff2', './fonts/amatic-sc.woff2', './fonts/yellowtail.woff2', './fonts/bebas-neue.woff2', './fonts/lilita-one.woff2', './fonts/playfair-display.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

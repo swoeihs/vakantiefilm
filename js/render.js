@@ -1,4 +1,5 @@
 // Speelt het draaiboek af op een canvas (voorvertoning) en neemt het op (opslaan). Alles lokaal.
+import { letterFont, letterKleur } from './lettertype.js';
 import { zoekNaar, laadFoto } from './clips.js';
 
 const POOL = 6;     // video-elementen die om de beurt gebruikt worden
@@ -6,6 +7,19 @@ const VOORUIT = 4;  // zoveel segmenten vooruit klaarzetten
 
 const ease = (q) => q < 0.5 ? 2 * q * q : 1 - (-2 * q + 2) ** 2 / 2;
 const klem = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+
+// lange titel over twee regels, zo gelijk mogelijk verdeeld
+function verdeel(cx, titel, max) {
+  if (cx.measureText(titel).width <= max) return [titel];
+  const w = titel.split(/\s+/);
+  let beste = [titel], breed = Infinity;
+  for (let i = 1; i < w.length; i++) {
+    const r = [w.slice(0, i).join(' '), w.slice(i).join(' ')];
+    const b = Math.max(...r.map((x) => cx.measureText(x).width));
+    if (b < breed) { breed = b; beste = r; }
+  }
+  return beste;
+}
 
 function nieuweVideo() {
   const v = document.createElement('video');
@@ -289,17 +303,22 @@ export class Speler {
     const titel = this.opties.titel?.trim();
     if (titel && t > 0.5 && t < 5) {
       const a = klem(Math.min((t - 0.5) / 0.7, (5 - t) / 0.8));
-      const fs = Math.round(Math.min(W, H) * 0.085);
+      let fs = Math.round(Math.min(W, H) * 0.1);
       cx.save();
       cx.globalAlpha = a;
-      cx.font = `700 ${fs}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+      const letter = this.letter || 'gewoon', max = W * 0.86;
+      cx.font = letterFont(letter, fs);
+      const regels = verdeel(cx, titel, max);
+      const breedst = Math.max(...regels.map((x) => cx.measureText(x).width));
+      if (breedst > max) { fs *= max / breedst; cx.font = letterFont(letter, fs); }
+      const hoogte = parseFloat(cx.font.match(/([\d.]+)px/)[1]) * 1.2;
       cx.textAlign = 'center';
       cx.textBaseline = 'middle';
       cx.shadowColor = 'rgba(0,0,0,.55)';
       cx.shadowBlur = fs * 0.4;
-      cx.fillStyle = '#fff';
+      cx.fillStyle = letterKleur(letter);
       const y = H * 0.5 + (1 - a) * fs * 0.25;
-      cx.fillText(titel, W / 2, y, W * 0.9);
+      regels.forEach((x, i) => cx.fillText(x, W / 2, y + (i - (regels.length - 1) / 2) * hoogte));
       cx.restore();
     }
   }
