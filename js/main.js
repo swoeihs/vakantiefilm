@@ -119,9 +119,12 @@ function leesFormulier() {
   bewaar();
 }
 function toonLengte() {
-  $('lengte-uit').textContent = tijd(+$('lengte').value);
   const m = st.muziek?.analyse;
-  $('lengte-noot').textContent = m && m.duur < +$('lengte').value ? `Het nummer duurt ${tijd(m.duur)}; langer kan de film niet worden.` : '';
+  // de schuif gaat niet verder dan het nummer duurt; helemaal rechts is het hele nummer
+  $('lengte').max = m ? Math.max(30, Math.min(240, Math.ceil(m.duur / 5) * 5)) : 240;
+  const v = +$('lengte').value;
+  $('lengte-uit').textContent = tijd(m ? Math.min(v, m.duur) : v);
+  $('lengte-noot').textContent = m && m.duur < 240 ? `Je nummer duurt ${tijd(m.duur)}, langer kan de film niet worden.` : '';
 }
 let herbouwTimer;
 for (const el of document.querySelectorAll('#stap-instellingen input, #volgorde')) {

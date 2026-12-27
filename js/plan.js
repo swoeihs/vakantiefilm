@@ -41,24 +41,13 @@ export function maakPlan(muziek, alleClips, inst) {
   const foto = (c) => c.soort === 'foto';
   const fotoDuur = Math.min(4, Math.max(1.2, FOTO_SHOTS * LENGTES[inst.stijl][1] * muziek.beatDuur));
   const bruikbaar = (c) => foto(c) ? fotoDuur : Math.max(0.5, c.duur - 2 * RAND);
-  const materiaal = clips.reduce((s, c) => s + bruikbaar(c), 0);
   const notities = [];
 
-  // 1. lengte en einde
-  let doel = Math.min(inst.lengte, muziek.duur);
-  if (materiaal < doel * 0.95) {
-    doel = Math.max(Math.min(15, muziek.duur), materiaal * 0.95);
-    notities.push(`er is ${tijd(materiaal)} aan beeld, daarom wordt de film ${tijd(doel)}`);
-  } else if (inst.lengte > muziek.duur + 1) notities.push(`het nummer duurt ${tijd(muziek.duur)}, dus de film ook`);
+  // 1. lengte: precies wat is ingesteld, tenzij het nummer korter is
   const { beats, isTel1, energie, beatDuur } = muziek;
-  let eind, uitfade;
-  if (muziek.duur - doel < 4) { eind = muziek.duur; uitfade = 1.5; }
-  else {
-    let beste = doel, afst = Infinity;
-    beats.forEach((t, i) => { if (isTel1[i] && Math.abs(t - doel) < afst && t > 10) { afst = Math.abs(t - doel); beste = t; } });
-    eind = beste + Math.min(1.5, beatDuur * 2);
-    uitfade = 3;
-  }
+  const eind = Math.min(inst.lengte, muziek.duur);
+  const uitfade = muziek.duur - eind < 0.5 ? 1.5 : 3;
+  if (inst.lengte > muziek.duur + 1) notities.push(`het nummer duurt ${tijd(muziek.duur)}, dus de film ook`);
 
   // 2. knippunten op de beat
   const grenzen = [0];
@@ -145,37 +134,49 @@ export function maakPlan(muziek, alleClips, inst) {
     gekozen = clips.filter((c) => set.has(c));
     notities.push(`${clips.length - N} beeld${clips.length - N === 1 ? '' : 'en'} niet gebruikt (te weinig ruimte in de muziek)`);
   }
-  const aantal = new Map(gekozen.map((c) => [c, 1]));
-  let rest = N - gekozen.length;
-  while (rest > 0) {
-    let best = null, bw = -1;
-    for (const c of gekozen) {
-      const n = aantal.get(c);
-      const w = gewicht(c) / (n + 0.5) * (n < cap(c) ? 1 : 0.05);
-      if (w > bw) { bw = w; best = c; }
-    }
-    aantal.set(best, aantal.get(best) + 1);
-    rest--;
-  }
+  // Te weinig beeld voor de ingestelde lengte: shots mogen iets langer, daarna begint een nieuwe ronde met andere stukjes.
+  const ruimte = gekozen.reduce((s, c) => s + cap(c), 0);
+  const rondes = Math.max(1, Math.ceil(N / (ruimte * 1.4)));
+  if (rondes > 1) notities.push(`er is beeld voor ongeveer ${tijd(eind * Math.min(1, ruimte / N))}, daarom komen beelden vaker terug; voeg meer toe of kies een kortere film`);
+  else if (N > ruimte * 1.1) notities.push("er is weinig beeld voor deze lengte, dus sommige shots duren langer of lijken op elkaar; met meer foto's of video's wisselt het sneller");
 
-  const tekort = N - gekozen.reduce((s, c) => s + cap(c), 0);
-  if (tekort > N * 0.1) notities.push("er is weinig beeld voor deze lengte, dus sommige shots duren langer of lijken op elkaar; met meer foto's of video's, of een kortere film, wisselt het sneller");
+  const verdeel = (n) => { // hoeveel shots krijgt elke clip in een ronde van n shots
+    let lijst = gekozen;
+    if (n < lijst.length) {
+      const beste = new Set(lijst.slice().sort((a, b) => (b.favoriet - a.favoriet) || (gewicht(b) - gewicht(a))).slice(0, n));
+      lijst = lijst.filter((c) => beste.has(c));
+    }
+    const aantal = new Map(lijst.map((c) => [c, 1]));
+    for (let rest = n - lijst.length; rest > 0; rest--) {
+      let best = null, bw = -1;
+      for (const c of lijst) {
+        const k = aantal.get(c);
+        const w = gewicht(c) / (k + 0.5) * (k < cap(c) ? 1 : 0.05);
+        if (w > bw) { bw = w; best = c; }
+      }
+      aantal.set(best, aantal.get(best) + 1);
+    }
+    return aantal;
+  };
 
   // 5. per clip de beste stukjes (chronologisch binnen de clip)
   let si = 0;
-  for (const c of gekozen) {
-    const k = aantal.get(c);
+  const bezetVan = new Map(gekozen.map((c) => [c, []])), dichtbijVan = new Map();
+  const beurten = [];
+  for (let q = 0; q < rondes; q++) beurten.push(...verdeel(Math.floor(N * (q + 1) / rondes) - Math.floor(N * q / rondes)));
+  for (const [c, k] of beurten) {
     const mijn = segs.slice(si, si + k);
     si += k;
-    if (foto(c)) { // hooguit twee kaders per foto: nog meer stukken worden langere shots
+    if (foto(c)) { // hooguit twee kaders per foto en per ronde: nog meer stukken worden langere shots
       const half = Math.ceil(k / 2);
       const delen = k > 1 ? [mijn.slice(0, half), mijn.slice(half)] : [mijn];
-      const dichtbijEerst = r() < 0.35;
+      const dichtbijEerst = dichtbijVan.has(c) ? !dichtbijVan.get(c) : r() < 0.35; // volgende ronde andersom
+      dichtbijVan.set(c, dichtbijEerst);
       delen.forEach((deel, i) => {
         const s = deel[0], z = deel[deel.length - 1];
         s.eind = z.eind; s.uit = z.uit; s.na = z.na;
         s.snelheid = 1; s.bron = 0; s.clip = c;
-        s.dichtbij = delen.length > 1 && (i === 0) === dichtbijEerst;
+        s.dichtbij = (delen.length > 1 || rondes > 1) && (i === 0) === dichtbijEerst;
         for (const x of deel.slice(1)) x.weg = true;
       });
       if (delen.length > 1) { // binnen dezelfde foto altijd een harde knip op de beat
@@ -187,7 +188,7 @@ export function maakPlan(muziek, alleClips, inst) {
       continue;
     }
     const L = Math.min(bruikbaar(c), mijn.map((s) => s.nodig).sort((a, b) => a - b)[Math.floor(k / 2)]);
-    const bezet = [];
+    const bezet = bezetVan.get(c);
     const starts = [];
     for (let i = 0; i < k; i++) {
       let bs = null, bsc = -1;
