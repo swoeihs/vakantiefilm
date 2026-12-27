@@ -5,7 +5,7 @@ import { leesPostvak, wisPostvak } from './postvak.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
 import * as opslag from './opslag.js';
-import { isVideo, isFoto, isZip, beeldUitZip, opnameDatum } from './invoer.js';
+import { isVideo, isFoto, isZip, beeldUitZip, opnameDatum, videoFormaat } from './invoer.js';
 
 const $ = (id) => document.getElementById(id);
 const ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -26,6 +26,7 @@ if (!localStorage.getItem('vakantiefilm-staand')) { st.inst.formaat = 'staand'; 
 // ---------- bewaren op dit apparaat ----------
 let magBewaren = false;   // pas na het terugzetten van de vorige montage
 let bewaarTimer;
+let opnemen = false;
 let bezigBewaren = 0;
 let bewaardOm = '';
 let montageFout = false;
@@ -59,7 +60,7 @@ function schrijfMontage() {
   clearTimeout(bewaarTimer);
   bewaarTimer = null;
   inRij(async () => { montageFout = true; await opslag.bewaarMontage({
-    versie: 2, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
+    versie: 3, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
     clips: st.clips.map(({ id, soort, datum, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
       ({ id, soort, datum, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
   }); montageFout = false; bewaardOm = new Date().toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }); }).catch(() => {});
@@ -252,31 +253,51 @@ function voegClipsToe(files, data) {
 }
 
 let bezigMetAnalyse = false;
+let bijgewerkt = 0;
+async function analyseer(c) {
+  c.status = 'bezig';
+  werkClipBij(c);
+  try {
+    if (c.soort === 'foto') await analyseerFoto(c);
+    else await analyseerClip(c, (p) => { c.voortgang = p; werkClipBij(c); });
+    c.status = 'ok';
+    if (magBewaren && c.klein) inRij(async () => { if (st.clips.includes(c)) await opslag.bewaarBestand(`k${c.id}`, c.klein); }).catch(() => {});
+  } catch (e) {
+    console.warn(c.file.name, e);
+    c.status = 'fout';
+    c.fout = c.soort === 'foto' ? 'Deze browser kan deze foto niet tonen. Zet een HEIC-foto eerst om naar JPG.' : await waaromNiet(c.file, e);
+  }
+  werkClipBij(c);
+  werkKnoppenBij();
+  // scores hangen van alle clips samen af; af en toe bijwerken is genoeg
+  if (Date.now() - bijgewerkt > 4000) { werkScoresBij(); bewaar(); bijgewerkt = Date.now(); }
+}
+function werkScoresBij() {
+  scoorClips(st.clips);
+  for (const x of st.clips) if (x.soort !== 'foto') werkClipBij(x);
+}
+async function waaromNiet(file, e) {
+  const soort = await videoFormaat(file);
+  if (soort === 'leeg') return 'Deze video is leeg. Download hem opnieuw uit Google Foto\'s.';
+  if (/timeout/.test(e.message)) return `Openen duurde te lang${soort ? ` (${soort})` : ''}. Tik op ↻ om het opnieuw te proberen.`;
+  if (/zwart/.test(e.message)) return `De browser laat alleen zwart beeld zien${soort ? ` (${soort})` : ''}, daarom doet deze video niet mee.`;
+  if (soort && soort !== 'H.264') return `Deze browser kan ${soort} op dit apparaat niet afspelen. Zet de video om naar H.264.`;
+  return 'Deze browser kan deze video niet openen. Tik op ↻ om het opnieuw te proberen.';
+}
 async function analyseerWachtrij() {
   if (bezigMetAnalyse) return;
   bezigMetAnalyse = true;
   werkKnoppenBij();
-  let c;
-  while ((c = st.clips.find((x) => x.status === 'wacht'))) {
-    c.status = 'bezig';
-    werkClipBij(c);
-    try {
-      if (c.soort === 'foto') await analyseerFoto(c);
-      else await analyseerClip(c, (p) => { c.voortgang = p; werkClipBij(c); });
-      c.status = 'ok';
-    } catch (e) {
-      console.warn(c.file.name, e);
-      c.status = 'fout';
-      c.fout = c.soort === 'foto' ? 'Deze browser kan deze foto niet tonen. Zet een HEIC-foto eerst om naar JPG.' : /niet openen/.test(e.message) ? 'Dit videoformaat kan deze browser niet afspelen.' : 'Kon deze video niet lezen.';
-    }
-    werkKnoppenBij();
-    scoorClips(st.clips);
-    for (const x of st.clips) werkClipBij(x);
-    bewaar();
-  }
+  if (!opnemen && st.clips.some((c) => c.status === 'wacht' && c.soort !== 'foto')) { speler.laatLos(); werkPlayBij(); }
+  // een voor alles en een alleen voor foto's: zo is er nooit meer dan een video tegelijk open
+  const werker = async (mag) => { let c; while ((c = st.clips.find((x) => x.status === 'wacht' && mag(x)))) await analyseer(c); };
+  await Promise.all([werker(() => true), werker((x) => x.soort === 'foto')]);
   bezigMetAnalyse = false;
+  if (st.clips.some((x) => x.status === 'wacht')) return analyseerWachtrij(); // net nog iets bijgekomen
+  werkScoresBij();
+  bewaar();
   werkKnoppenBij();
-  if (st.plan) bouwFilm();
+  if (st.plan && !opnemen) bouwFilm();
 }
 
 const kleurVan = (c) => `hsl(${(c.id * 137.5) % 360} 70% 62%)`;
@@ -284,11 +305,14 @@ const kleurVan = (c) => `hsl(${(c.id * 137.5) % 360} 70% 62%)`;
 function tekenClips() {
   const ul = $('clips');
   const lijst = ordenClips(st.clips, st.inst.volgorde, st.seed);
-  ul.replaceChildren(...lijst.map((c) => {
-    if (!c.li) c.li = maakClipItem(c);
+  const items = lijst.map((c) => {
+    if (!c.li) { c.li = maakClipItem(c); werkClipBij(c); }
     return c.li;
-  }));
-  for (const c of st.clips) werkClipBij(c);
+  });
+  if (items.length !== ul.children.length || items.some((li, i) => ul.children[i] !== li)) ul.replaceChildren(...items);
+  toonTelling();
+}
+function toonTelling() {
   $('clips-kop').hidden = !st.clips.length;
   const ok = st.clips.filter((c) => c.status === 'ok');
   const fotos = st.clips.filter((c) => c.soort === 'foto').length, videos = st.clips.length - fotos;
@@ -326,12 +350,13 @@ function maakClipItem(c) {
   const weg = knop('✕', 'Verwijderen', () => {
     st.clips = st.clips.filter((x) => x !== c);
     URL.revokeObjectURL(c.url);
-    if (magBewaren) inRij(() => opslag.wisBestand(c.id)).catch(() => {});
+    if (magBewaren) inRij(async () => { await opslag.wisBestand(c.id); await opslag.wisBestand(`k${c.id}`); }).catch(() => {});
     tekenClips(); werkKnoppenBij(); herbouw();
   });
-  knoppen.append(ster, aan, weg);
+  const opnieuw = knop('↻', 'Opnieuw proberen', () => { c.status = 'wacht'; c.fout = ''; c.voortgang = 0; werkClipBij(c); analyseerWachtrij(); });
+  knoppen.append(opnieuw, ster, aan, weg);
   li.append(img, info, knoppen);
-  c.el = { li, img, sub, spark, balk, ster, aan };
+  c.el = { li, img, sub, spark, balk, ster, aan, opnieuw };
   return li;
 }
 function knop(tekst, label, fn) {
@@ -348,17 +373,18 @@ function werkClipBij(c) {
   e.li.classList.toggle('uit', !c.gebruik);
   e.li.classList.toggle('fout', c.status === 'fout');
   if (c.thumb && !e.img.dataset.gezet) { e.img.style.backgroundImage = `url("${c.thumb}")`; e.img.dataset.gezet = '1'; }
+  e.opnieuw.hidden = c.status !== 'fout';
   e.balk.hidden = c.status !== 'bezig' && c.status !== 'wacht';
   e.balk.firstChild.style.width = `${Math.round((c.voortgang || 0) * 100)}%`;
   const datum = new Date(c.datum).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
   if (c.status === 'fout') { e.sub.textContent = c.fout; e.sub.className = 'fouttekst'; }
-  else e.sub.textContent = c.status === 'ok' ? `${c.soort === 'foto' ? 'Foto' : tijd(c.duur)} · ${datum} · ${c.w}×${c.h}${c.gebruikt ? ` · ${c.gebruikt}× in film` : ''}` : c.status === 'bezig' ? 'Mooiste momenten zoeken...' : 'Wacht op analyse';
+  else e.sub.className = 'sub', e.sub.textContent = c.status === 'ok' ? `${c.soort === 'foto' ? 'Foto' : tijd(c.duur)} · ${datum} · ${c.w}×${c.h}${c.gebruikt ? ` · ${c.gebruikt}× in film` : ''}` : c.status === 'bezig' ? 'Mooiste momenten zoeken...' : 'Wacht op analyse';
   e.ster.textContent = c.favoriet ? '★' : '☆';
   e.ster.setAttribute('aria-pressed', c.favoriet);
   e.aan.textContent = c.gebruik ? '✓' : '○';
   e.aan.setAttribute('aria-pressed', c.gebruik);
   e.spark.hidden = c.status !== 'ok' || c.soort === 'foto';
-  if (c.status === 'ok' && c.samples?.[0]?.score != null) tekenSpark(c);
+  if (!e.spark.hidden && c.samples?.[0]?.score != null) tekenSpark(c);
 }
 
 function tekenSpark(c) {
@@ -387,7 +413,7 @@ function werkKnoppenBij() {
   $('maak').disabled = !klaar || bezigMetAnalyse;
   const wachten = st.clips.filter((c) => c.status === 'wacht' || c.status === 'bezig').length;
   $('status').textContent = bezigMetAnalyse ? `Fragmenten analyseren, nog ${wachten}...` : !st.muziek ? 'Kies eerst een nummer.' : !st.clips.length ? 'Voeg video\'s of foto\'s toe.' : '';
-  tekenClips();
+  if ($('clips').children.length !== st.clips.length) tekenClips(); else toonTelling();
 }
 
 // ---------- film ----------
@@ -439,16 +465,30 @@ function bouwFilm() {
 }
 
 function toonTijd(t) {
-  $('tijd').textContent = `${tijd(t)} / ${tijd(speler.duur)}`;
+  const tekst = `${tijd(t)} / ${tijd(speler.duur)}`;
+  if ($('tijd').textContent !== tekst) $('tijd').textContent = tekst;
 }
 
+// de tijdlijn zelf verandert niet tijdens het afspelen; alleen de streep loopt
+let tijdlijnVast = null;
 function tekenTijdlijn(t) {
   const p = st.plan, m = st.muziek?.analyse;
   const cv = $('tijdlijn');
   if (!p || !m) return;
   const [W, H, dpr] = canvasMaat(cv);
+  if (!W) return;
+  if (tijdlijnVast?.p !== p || tijdlijnVast.W !== W) tijdlijnVast = { p, W, cv: maakTijdlijn(p, m, W, H, dpr) };
   const cx = cv.getContext('2d');
   cx.clearRect(0, 0, W, H);
+  cx.drawImage(tijdlijnVast.cv, 0, 0);
+  const x = t / p.eind * W;
+  cx.fillStyle = '#fff';
+  cx.fillRect(x - 1 * dpr, 0, 2 * dpr, H);
+}
+function maakTijdlijn(p, m, W, H, dpr) {
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d');
   const golfH = H - 18 * dpr;
   cx.fillStyle = 'rgba(255,255,255,.18)';
   const n = m.pieken.length;
@@ -469,9 +509,7 @@ function tekenTijdlijn(t) {
       cx.fill();
     }
   }
-  const x = t / p.eind * W;
-  cx.fillStyle = '#fff';
-  cx.fillRect(x - 1 * dpr, 0, 2 * dpr, H);
+  return cv;
 }
 
 $('maak').addEventListener('click', () => { ac.resume(); bouwFilm(); $('stap-film').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
@@ -503,7 +541,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- opslaan ----------
-let opnemen = false;
 let vorigeUrl = null;
 $('export').addEventListener('click', async () => {
   if (!st.plan) return;
@@ -528,7 +565,8 @@ $('export').addEventListener('click', async () => {
       a.textContent = `Download ${naam} (${(blob.size / 1e6).toFixed(0)} MB)`;
       a.hidden = false;
       a.click();
-      $('export-status').textContent = 'Klaar. De video staat in je Downloads.';
+      const n = Math.round(speler.tempo);
+      $('export-status').textContent = 'Klaar. De video staat in je Downloads.' + (n < 22 ? ` De opname haperde (${n} beelden per seconde).${st.inst.kwaliteit > 720 ? ' Kies 720p voor een vloeiende film.' : ' Sluit andere apps en probeer het nog eens.'}` : '');
     } else $('export-status').textContent = 'Opname gestopt.';
   } catch (e) {
     console.error(e);
@@ -605,7 +643,8 @@ async function herstel() {
       st.seed = m.seed; volgendId = m.volgendId; st.herstelFilm = m.film;
       for (const c of m.clips) {
         const file = await opslag.leesBestand(c.id);
-        if (file) st.clips.push({ ...c, datum: c.datum ?? file.lastModified, file, url: URL.createObjectURL(file), voortgang: 0 });
+        const nogEens = m.versie < 3 && c.status === 'fout' ? { status: 'wacht', fout: '' } : {}; // v9 kan meer video's openen
+        if (file) st.clips.push({ ...c, ...nogEens, klein: await opslag.leesBestand(`k${c.id}`), datum: c.datum ?? file.lastModified, file, url: URL.createObjectURL(file), voortgang: 0 });
       }
       if (m.muziek) muziek = await opslag.leesBestand('muziek');
       zetFormulier();

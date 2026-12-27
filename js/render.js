@@ -1,9 +1,23 @@
 // Speelt het draaiboek af op een canvas (voorvertoning) en neemt het op (opslaan). Alles lokaal.
 import { letterFont, letterKleur } from './lettertype.js';
-import { zoekNaar, laadFoto } from './clips.js';
+import { zoekNaar, laadFoto, laadKlein, sluitVideo } from './clips.js';
 
 const POOL = 6;     // video-elementen die om de beurt gebruikt worden
 const VOORUIT = 4;  // zoveel segmenten vooruit klaarzetten
+const VIDEO_VOORUIT = 2; // video's minder ver: telefoons kunnen er maar een paar tegelijk openen
+const BEELDTIJD = 1 / 30 - 0.006; // niet vaker dan 30 keer per seconde tekenen, ook niet op een 120 Hz-scherm
+const KLEUR = 'saturate(1.12) contrast(1.05) brightness(1.02)';
+
+// kleuren van een foto een keer vooraf bewerken in plaats van bij elk beeld
+function bewerk(b, kleur) {
+  if (!kleur) return b;
+  const cv = new OffscreenCanvas(b.width, b.height);
+  const cx = cv.getContext('2d');
+  cx.filter = KLEUR;
+  cx.drawImage(b, 0, 0);
+  b.close();
+  return cv.transferToImageBitmap();
+}
 
 const ease = (q) => q < 0.5 ? 2 * q * q : 1 - (-2 * q + 2) ** 2 / 2;
 const klem = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -47,14 +61,33 @@ export class Speler {
   laad(plan, muziek, opties) {
     this.stop();
     this.plan = plan; this.muziek = muziek; this.opties = opties;
-    const lang = opties.kwaliteit === 720 ? 720 : 1080;
-    const kort = Math.round(lang * 16 / 9);
-    [this.cv.width, this.cv.height] = opties.formaat === 'staand' ? [lang, kort] : [kort, lang];
-    const ka = this.cv.width / this.cv.height;
-    this.klein.width = 96; this.klein.height = Math.max(32, Math.round(96 / ka));
+    this.zetMaat(false);
     for (const el of this.els) { el._seg = -1; el._klaar = null; }
     this.pos = 0;
+    this.huidig = null;
     this.teken(0);
+  }
+
+  // het voorbeeld is kleiner dan de film: scherp genoeg op het scherm en veel lichter
+  zetMaat(vol) {
+    const { kwaliteit, formaat } = this.opties;
+    const film = kwaliteit === 720 ? 720 : 1080;
+    const a = vol ? film : matchMedia('(pointer: coarse)').matches ? 540 : 720;
+    const b = Math.round(a * 16 / 9);
+    [this.cv.width, this.cv.height] = formaat === 'staand' ? [a, b] : [b, a];
+    this.klein.width = 96; this.klein.height = Math.max(32, Math.round(96 * this.cv.height / this.cv.width));
+    this.fotoMax = vol ? (film === 720 ? 1920 : 2560) : 0; // 0: kleine kopie
+    this.getekend = false;
+  }
+
+  // alle video's sluiten, zodat de analyse ze kan openen
+  laatLos() {
+    this.stop();
+    for (const el of this.els) { this.sluit(el); el._seg = -1; }
+  }
+  sluit(el) {
+    if (el._clip) { sluitVideo(el); el._clip = null; }
+    el._still?.close(); el._still = null;
   }
 
   get duur() { return this.plan ? this.plan.eind : 0; }
@@ -79,20 +112,32 @@ export class Speler {
     el._klaar = (async () => {
       try {
         if (s.clip.soort === 'foto') {
-          if (el._fotoClip === s.clip && el._foto) return;
+          this.sluit(el);
+          const { fotoMax } = this, { kleur } = this.opties, soort = `${fotoMax}${kleur}`;
+          if (el._fotoClip === s.clip && el._fotoSoort === soort && el._foto) return;
           el._foto?.close();
-          el._foto = null; el._fotoClip = s.clip;
-          const b = await laadFoto(s.clip.file);
+          el._foto = null; el._fotoClip = s.clip; el._fotoSoort = soort;
+          const b = bewerk(fotoMax ? await laadFoto(s.clip.file, fotoMax) : await laadKlein(s.clip), kleur);
           if (el._tok === tok) el._foto = b; else b.close();
           return;
         }
         el._foto?.close();
         el._foto = null; el._fotoClip = null;
         if (el._clip !== s.clip) {
+          this.sluit(el);
           el._clip = s.clip;
-          el.src = s.clip.url;
-          await new Promise((ok) => { el.addEventListener('loadeddata', ok, { once: true }); el.addEventListener('error', ok, { once: true }); });
+          if (s.clip.klein) createImageBitmap(s.clip.klein).then((b) => { if (el._clip === s.clip) { el._still?.close(); el._still = b; } else b.close(); }).catch(() => {});
+          for (let poging = 0; poging < 2 && el._tok === tok; poging++) {
+            el.src = s.clip.url;
+            const goed = await new Promise((ok) => {
+              const klaar = (e) => { el.removeEventListener('loadeddata', klaar); el.removeEventListener('error', klaar); ok(e.type === 'loadeddata'); };
+              el.addEventListener('loadeddata', klaar); el.addEventListener('error', klaar);
+            });
+            if (goed) break;
+            await new Promise((ok) => setTimeout(ok, 150)); // vaak was er even geen decoder vrij
+          }
         }
+        if (el._tok !== tok) return;
         el.playbackRate = s.snelheid;
         await zoekNaar(el, Math.min(doel, s.clip.duur - 0.05));
       } catch { /* toon wat er is */ } finally {
@@ -113,6 +158,11 @@ export class Speler {
     return uit;
   }
 
+  nuNodig(j) {
+    const s = this.plan.segs[j];
+    return !!s && (s.clip.soort === 'foto' || j <= this.huidig + VIDEO_VOORUIT);
+  }
+
   zoekIndex(t) {
     const segs = this.plan.segs;
     let i = 0;
@@ -127,8 +177,8 @@ export class Speler {
     this.huidig = this.zoekIndex(vanaf);
     for (const el of this.els) el._seg = -1;
     const klaar = [];
-    for (let j = Math.max(0, this.huidig - 1); j <= this.huidig + VOORUIT && j < this.plan.segs.length; j++) klaar.push(this.zetKlaar(j, vanaf));
-    await Promise.all(klaar);
+    for (let j = Math.max(0, this.huidig - 1); j <= this.huidig + VOORUIT && j < this.plan.segs.length; j++) if (this.nuNodig(j)) klaar.push(this.zetKlaar(j, vanaf));
+    await Promise.race([Promise.all(klaar), new Promise((ok) => setTimeout(ok, 6000))]);
     this.teken(vanaf);
     if (voorStart) await voorStart();
 
@@ -146,9 +196,14 @@ export class Speler {
     bron.start(nu, vanaf, this.duur - vanaf + 0.2);
     this.bron = bron;
     this.speelt = true;
+    let vorige = -1;
+    this.beelden = 0; this.traag = 0;
     const lus = () => {
       if (!this.speelt) return;
       const t = this.tijd;
+      if (t < this.duur && t - vorige < BEELDTIJD) { this.volgende(lus); return; }
+      vorige = t;
+      this.beelden++;
       if (t >= this.duur) { this.pos = this.duur; this.stop(true); this.teken(this.duur); this.bijEinde(); return; }
       this.stuur(t);
       this.teken(t);
@@ -197,7 +252,7 @@ export class Speler {
   stuur(t) {
     const segs = this.plan.segs;
     while (this.huidig + 1 < segs.length && segs[this.huidig + 1].start - segs[this.huidig + 1].voor <= t) this.huidig++;
-    for (let j = this.huidig + 1; j <= this.huidig + VOORUIT && j < segs.length; j++) this.zetKlaar(j);
+    for (let j = this.huidig + 1; j <= this.huidig + VOORUIT && j < segs.length; j++) if (this.nuNodig(j)) this.zetKlaar(j);
     const actief = new Set(this.actief(t));
     for (const j of actief) {
       const el = this.el(j), s = segs[j];
@@ -210,19 +265,21 @@ export class Speler {
     }
     for (let k = 0; k < POOL; k++) {
       const el = this.els[k];
-      if (!el.paused && !actief.has(el._seg)) el.pause();
+      if (actief.has(el._seg)) continue;
+      if (!el.paused) el.pause();
+      if (el._clip && el._seg < this.huidig) this.sluit(el); // geweest: decoder vrijgeven
     }
   }
 
-  tekenBeeld(el, z, dx, dy, alpha, blur, schuif = 0) {
-    if (!el || el.readyState < 2) return;
+  tekenBeeld(el, z, dx, dy, alpha, blur, schuif = 0, kleurKlaar = false) {
     const vw = el.videoWidth ?? el.width, vh = el.videoHeight ?? el.height;
     if (!vw) return;
     const { cx, cv } = this;
     const W = cv.width, H = cv.height;
     const va = vw / vh, ca = W / H;
     const filters = [];
-    if (this.opties.kleur) filters.push('saturate(1.12) contrast(1.05) brightness(1.02)');
+    if (this.opties.kleur && !kleurKlaar) filters.push(KLEUR);
+    blur *= Math.min(W, H) / 1080;
     if (blur > 0.5) filters.push(`blur(${blur.toFixed(1)}px)`);
     cx.save();
     cx.globalAlpha = alpha;
@@ -245,13 +302,26 @@ export class Speler {
     cx.restore();
   }
 
+  // wat er nu van segment j te tekenen valt: het beeld zelf, anders na even wachten een stilstaand beeld van de clip
+  bronVan(j, t) {
+    const s = this.plan.segs[j], el = this.el(j);
+    if (el._seg !== j) return null;
+    if (s.clip.soort === 'foto') return el._foto;
+    if (!el._bezig && el.readyState >= 2 && el.videoWidth) return el;
+    return !this.speelt || t - s.start > 0.4 ? el._still : null;
+  }
+
   teken(t) {
     const { cx, cv } = this;
     const W = cv.width, H = cv.height;
+    if (!this.plan) { cx.fillStyle = '#000'; cx.fillRect(0, 0, W, H); return; }
+    if (this.huidig == null) this.huidig = this.zoekIndex(t);
+    const lagen = this.actief(t).map((j) => [j, this.bronVan(j, t)]).filter(([, bron]) => bron);
+    // nog niets klaar: het vorige beeld laten staan in plaats van zwart
+    if (!lagen.length && this.getekend && t < this.duur) { this.traag++; return; }
+    this.getekend = lagen.length > 0;
     cx.fillStyle = '#000';
     cx.fillRect(0, 0, W, H);
-    if (!this.plan) return;
-    if (this.huidig == null) this.huidig = this.zoekIndex(t);
 
     // puls op sterke beats
     let puls = 0;
@@ -260,10 +330,8 @@ export class Speler {
       if (t - p < 0.18) puls = 0.022 * (1 - (t - p) / 0.18) ** 2;
     }
 
-    for (const j of this.actief(t)) {
+    for (const [i, [j, bron]] of lagen.entries()) {
       const s = this.plan.segs[j];
-      const el = this.el(j);
-      if (el._seg !== j) continue;
       const p = klem((t - s.start) / (s.eind - s.start));
       let z = s.kb.z0 + (s.kb.z1 - s.kb.z0) * p;
       let dx = s.kb.dx * (p - 0.5), dy = s.kb.dy * (p - 0.5) + (s.kb.y || 0);
@@ -279,7 +347,8 @@ export class Speler {
         if (s.uit.type === 'veeg') { dx -= ease(q) * 1.05; blur = Math.sin(Math.PI * q) * 14; }
         if (s.uit.type === 'zoom') { z *= 1 + 0.35 * ease(q); blur = q * 6; }
       }
-      this.tekenBeeld(s.clip.soort === 'foto' ? el._foto : el, z * (1 + puls), dx, dy, alpha, blur, (s.kb.schuif || 0) * (p - 0.5));
+      if (i === 0 && s.in.type === 'vervaag') alpha = 1; // vorige laag ontbreekt: niet vanuit zwart
+      this.tekenBeeld(bron, z * (1 + puls), dx, dy, alpha, blur, (s.kb.schuif || 0) * (p - 0.5), s.clip.soort === 'foto');
     }
 
     // flits en dip rond het knippunt
@@ -303,24 +372,35 @@ export class Speler {
     const titel = this.opties.titel?.trim();
     if (titel && t > 0.5 && t < 5) {
       const a = klem(Math.min((t - 0.5) / 0.7, (5 - t) / 0.8));
-      let fs = Math.round(Math.min(W, H) * 0.1);
+      const fs = Math.min(W, H) * 0.1;
+      const beeld = this.titelBeeld(titel, W, H, fs);
       cx.save();
       cx.globalAlpha = a;
-      const letter = this.letter || 'gewoon', max = W * 0.86;
-      cx.font = letterFont(letter, fs);
-      const regels = verdeel(cx, titel, max);
-      const breedst = Math.max(...regels.map((x) => cx.measureText(x).width));
-      if (breedst > max) { fs *= max / breedst; cx.font = letterFont(letter, fs); }
-      const hoogte = parseFloat(cx.font.match(/([\d.]+)px/)[1]) * 1.2;
-      cx.textAlign = 'center';
-      cx.textBaseline = 'middle';
-      cx.shadowColor = 'rgba(0,0,0,.55)';
-      cx.shadowBlur = fs * 0.4;
-      cx.fillStyle = letterKleur(letter);
-      const y = H * 0.5 + (1 - a) * fs * 0.25;
-      regels.forEach((x, i) => cx.fillText(x, W / 2, y + (i - (regels.length - 1) / 2) * hoogte));
+      cx.drawImage(beeld, 0, Math.round(H / 2 - beeld.height / 2 + (1 - a) * fs * 0.25));
       cx.restore();
     }
+  }
+
+  // de titel met schaduw een keer tekenen en daarna hergebruiken
+  titelBeeld(titel, W, H, fs) {
+    const letter = this.letter || 'gewoon', sleutel = [titel, letter, W, H].join('|');
+    if (this._titel?.sleutel === sleutel) return this._titel.cv;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = Math.round(fs * 7);
+    const cx = cv.getContext('2d'), max = W * 0.86;
+    cx.font = letterFont(letter, fs);
+    const regels = verdeel(cx, titel, max);
+    const breedst = Math.max(...regels.map((x) => cx.measureText(x).width));
+    if (breedst > max) { fs *= max / breedst; cx.font = letterFont(letter, fs); }
+    const hoogte = parseFloat(cx.font.match(/([\d.]+)px/)[1]) * 1.2;
+    cx.textAlign = 'center';
+    cx.textBaseline = 'middle';
+    cx.shadowColor = 'rgba(0,0,0,.55)';
+    cx.shadowBlur = fs * 0.4;
+    cx.fillStyle = letterKleur(letter);
+    regels.forEach((x, i) => cx.fillText(x, W / 2, cv.height / 2 + (i - (regels.length - 1) / 2) * hoogte));
+    this._titel = { sleutel, cv };
+    return cv;
   }
 
   // opnemen in echte tijd; geeft een Blob terug
@@ -329,6 +409,7 @@ export class Speler {
     const type = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
     if (!type) throw new Error('Deze browser kan niet opnemen');
     this.stop();
+    this.zetMaat(true);
     const beeld = this.cv.captureStream(30);
     const dest = this.ac.createMediaStreamDestination();
     this.gain.connect(dest);
@@ -354,6 +435,9 @@ export class Speler {
       this.gain.disconnect(dest);
       beeld.getTracks().forEach((t) => t.stop());
     }
+    this.tempo = (this.beelden - this.traag) / Math.max(1, this.duur);
+    this.zetMaat(false);
+    await this.spring(0);
     if (this.afbreken) return null;
     return new Blob(stukken, { type: type.split(';')[0] });
   }

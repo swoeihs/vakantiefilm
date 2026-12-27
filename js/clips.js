@@ -20,7 +20,7 @@ export async function zoekNaar(el, t) {
 }
 
 async function geluidVan(file) {
-  if (file.size > 350e6) return null;
+  if (file.size > (navigator.deviceMemory <= 4 ? 60e6 : 150e6)) return null; // het hele bestand moet in het geheugen
   try {
     const oc = new OfflineAudioContext(1, 1, 8000);
     const buf = await oc.decodeAudioData(await file.arrayBuffer());
@@ -69,16 +69,35 @@ export async function laadFoto(file, max = 2560) {
   const vol = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const k = max / Math.max(vol.width, vol.height);
   if (k >= 1) return vol;
+  const { width, height } = vol;
   try {
-    return await createImageBitmap(vol, { resizeWidth: Math.round(vol.width * k), resizeHeight: Math.round(vol.height * k), resizeQuality: 'high' });
+    const b = await createImageBitmap(vol, { resizeWidth: Math.round(width * k), resizeHeight: Math.round(height * k), resizeQuality: 'medium' });
+    b.vol = [width, height];
+    return b;
   } finally { vol.close(); }
+}
+
+// Kleine kopie voor het voorbeeld: die opent veel sneller dan de foto zelf.
+const KLEIN = 1280;
+async function naarBlob(bron, w, h, max) {
+  const k = Math.min(1, max / Math.max(w, h));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  cv.getContext('2d').drawImage(bron, 0, 0, cv.width, cv.height);
+  return new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.86));
+}
+export async function laadKlein(clip) {
+  if (clip.klein) return createImageBitmap(clip.klein);
+  const b = await laadFoto(clip.file, KLEIN);
+  clip.klein = await naarBlob(b, b.width, b.height, KLEIN);
+  return b;
 }
 
 export async function analyseerFoto(clip) {
   let b;
-  try { b = await laadFoto(clip.file); } catch { throw new Error('Deze browser kan deze foto niet openen'); }
+  try { b = await laadKlein(clip); } catch { throw new Error('Deze browser kan deze foto niet openen'); }
   try {
-    clip.w = b.width; clip.h = b.height; clip.duur = 3; clip.stap = 1;
+    [clip.w, clip.h] = b.vol || [b.width, b.height]; clip.duur = 3; clip.stap = 1;
     const H = Math.max(16, Math.round(W * b.height / b.width));
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -92,26 +111,56 @@ export async function analyseerFoto(clip) {
   } finally { b.close(); }
 }
 
+// Probeert een video te openen; lukt dat niet, dan nog een keer als gewone mp4 (helpt bij .mov en onbekende typen).
+async function openVideo(clip) {
+  let laatste;
+  for (let poging = 0; poging < 2; poging++) {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    const url = poging ? URL.createObjectURL(new Blob([clip.file], { type: 'video/mp4' })) : clip.url;
+    v.src = url;
+    try {
+      await wacht(v, 'loadeddata', 30000);
+      if (v.duration === Infinity) { // lengte ontbreekt in het bestand: eenmaal naar het einde
+        const p = wacht(v, 'durationchange', 8000);
+        v.currentTime = 1e7;
+        await p;
+      }
+      if (!isFinite(v.duration) || v.duration <= 0) throw new Error('Onbekende lengte');
+      if (!v.videoWidth) throw new Error('Deze browser kan deze video niet openen');
+      if (poging) { URL.revokeObjectURL(clip.url); clip.url = url; }
+      return v;
+    } catch (e) {
+      laatste = e;
+      sluitVideo(v);
+      if (poging) URL.revokeObjectURL(url);
+    }
+  }
+  throw laatste;
+}
+// geeft de videodecoder meteen vrij; telefoons hebben er maar een paar
+export function sluitVideo(v) { v.pause(); v.removeAttribute('src'); v.load(); }
+
 export async function analyseerClip(clip, voortgang = () => {}) {
-  const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.preload = 'auto';
-  v.src = clip.url;
+  const v = await openVideo(clip);
   try {
-    await wacht(v, 'loadeddata');
-    if (!isFinite(v.duration) || v.duration <= 0 || !v.videoWidth) throw new Error('Onbekende lengte');
     clip.duur = v.duration; clip.w = v.videoWidth; clip.h = v.videoHeight;
 
     const H = Math.max(16, Math.round(W * clip.h / clip.w));
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const cx = cv.getContext('2d', { willReadFrequently: true });
-    const stap = Math.max(0.25, clip.duur / 240);
+    const stap = Math.max(0.4, clip.duur / 80);
     const samples = [];
-    let vorige = null;
+    let vorige = null, mis = 0;
     const totaal = Math.max(1, Math.floor((clip.duur - 0.05) / stap));
     let n = 0;
     for (let t = Math.min(0.1, clip.duur / 2); t < clip.duur - 0.05; t += stap) {
-      await zoekNaar(v, t);
+      try { await zoekNaar(v, t); } catch (e) { // een haperend moment overslaan
+        if (++mis > 3 || !samples.length) throw e;
+        samples.push({ ...samples[samples.length - 1], t });
+        continue;
+      }
       cx.drawImage(v, 0, 0, W, H);
       const { Y, ...maat } = meet(cx, H);
       const n0 = W * H;
@@ -120,8 +169,9 @@ export async function analyseerClip(clip, voortgang = () => {}) {
       vorige = vorige || new Float32Array(n0);
       vorige.set(Y);
       samples.push({ t, ...maat, beweging });
-      if ((++n & 7) === 0) voortgang(0.85 * n / totaal);
+      if ((++n & 3) === 0) voortgang(0.85 * n / totaal);
     }
+    if (samples.every((s) => s.licht < 4 && s.contrast < 2)) throw new Error('Alleen zwart beeld');
     if (samples.length > 1) samples[0].beweging = samples[1].beweging;
     clip.stap = stap;
 
@@ -144,14 +194,12 @@ export async function analyseerClip(clip, voortgang = () => {}) {
       const sc = s.scherp * (s.licht > 40 && s.licht < 215 ? 1 : 0.3) * midden;
       if (sc > bs) { bs = sc; beste = s; }
     }
-    await zoekNaar(v, beste.t);
+    await zoekNaar(v, beste.t).catch(() => {});
     clip.thumb = maakThumb(v, clip.w, clip.h);
+    clip.klein = await naarBlob(v, clip.w, clip.h, 960);
     voortgang(1);
     clip.ok = true;
-  } finally {
-    v.removeAttribute('src');
-    v.load();
-  }
+  } finally { sluitVideo(v); }
 }
 
 function pct(arr, p) {

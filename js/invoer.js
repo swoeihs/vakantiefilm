@@ -81,6 +81,31 @@ async function exifDatum(file) {
   return null;
 }
 
+// zoekt een onderdeel (box) in een mp4/mov
+async function zoekDoos(file, van, tot, soort) {
+  for (let p = van, n = 0; p + 8 <= tot && n < 500; n++) {
+    const h = await kijk(file, p, Math.min(tot, p + 16));
+    let len = h.getUint32(0), kop = 8;
+    if (len === 1 && h.byteLength === 16) { len = Number(h.getBigUint64(8)); kop = 16; }
+    if (len === 0) len = tot - p;
+    if (len < kop) return null;
+    if (h.getUint32(4) === soort) return [p + kop, Math.min(tot, p + len)];
+    p += len;
+  }
+  return null;
+}
+
+// Beeldformaat van een video, voor een begrijpelijke foutmelding.
+export async function videoFormaat(file) {
+  try {
+    const moov = await zoekDoos(file, 0, file.size, 0x6d6f6f76);
+    if (!moov) return file.size ? '' : 'leeg';
+    const tekst = new TextDecoder('latin1').decode(await file.slice(moov[0], Math.min(moov[1], moov[0] + 16e6)).arrayBuffer());
+    for (const [code, naam] of [['dvh1', 'Dolby Vision'], ['dvhe', 'Dolby Vision'], ['hvc1', 'HEVC (H.265)'], ['hev1', 'HEVC (H.265)'], ['av01', 'AV1'], ['ap4h', 'ProRes'], ['apch', 'ProRes'], ['apcn', 'ProRes'], ['avc1', 'H.264'], ['mp4v', 'MPEG-4']]) if (tekst.includes(code)) return naam;
+  } catch { /* onbekend */ }
+  return '';
+}
+
 // Opnamemoment: uit de video of foto zelf, anders uit de bestandsnaam, anders de bestandsdatum.
 export async function opnameDatum(file) {
   const kan = (t) => t > Date.UTC(1995, 0) && t < Date.now() + 864e5;
@@ -88,20 +113,8 @@ export async function opnameDatum(file) {
     const t = await exifDatum(file).catch(() => null);
     if (t && kan(t)) return t;
   } else try {
-    const zoek = async (van, tot, soort) => {
-      for (let p = van, n = 0; p + 8 <= tot && n < 500; n++) {
-        const h = await kijk(file, p, Math.min(tot, p + 16));
-        let len = h.getUint32(0), kop = 8;
-        if (len === 1 && h.byteLength === 16) { len = Number(h.getBigUint64(8)); kop = 16; }
-        if (len === 0) len = tot - p;
-        if (len < kop) return null;
-        if (h.getUint32(4) === soort) return [p + kop, Math.min(tot, p + len)];
-        p += len;
-      }
-      return null;
-    };
-    const moov = await zoek(0, file.size, 0x6d6f6f76);
-    const mvhd = moov && await zoek(...moov, 0x6d766864);
+    const moov = await zoekDoos(file, 0, file.size, 0x6d6f6f76);
+    const mvhd = moov && await zoekDoos(file, ...moov, 0x6d766864);
     if (mvhd) {
       const h = await kijk(file, mvhd[0], mvhd[0] + 12);
       const sec = h.getUint8(0) === 1 ? Number(h.getBigUint64(4)) : h.getUint32(4);
