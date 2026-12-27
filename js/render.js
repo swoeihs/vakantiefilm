@@ -56,6 +56,8 @@ export class Speler {
     this.pos = 0;
     this.bijTijd = () => {};
     this.bijEinde = () => {};
+    this.bijStart = () => {};
+    this._start = null;
   }
 
   laad(plan, muziek, opties) {
@@ -171,16 +173,22 @@ export class Speler {
   }
 
   async speel(vanaf = this.pos, { voorStart } = {}) {
-    if (!this.plan || this.speelt) return;
+    if (!this.plan || this.speelt || this._start) return;
+    const start = this._start = {}; // stop() trekt dit in; zo loopt er nooit meer dan een keer muziek
     if (vanaf >= this.duur - 0.05) vanaf = 0;
     await this.ac.resume();
+    if (this._start !== start) return;
     this.huidig = this.zoekIndex(vanaf);
     for (const el of this.els) el._seg = -1;
     const klaar = [];
     for (let j = Math.max(0, this.huidig - 1); j <= this.huidig + VOORUIT && j < this.plan.segs.length; j++) if (this.nuNodig(j)) klaar.push(this.zetKlaar(j, vanaf));
     await Promise.race([Promise.all(klaar), new Promise((ok) => setTimeout(ok, 6000))]);
+    if (this._start !== start) return;
     this.teken(vanaf);
     if (voorStart) await voorStart();
+    if (this._start !== start) return;
+    this._start = null;
+    this.bijStart();
 
     const bron = this.ac.createBufferSource();
     bron.buffer = this.muziek.buffer;
@@ -219,13 +227,17 @@ export class Speler {
     else this.raf = requestAnimationFrame(f);
   }
 
+  // speelt al, of is bezig met starten
+  get bezig() { return this.speelt || !!this._start; }
+
   pauzeer() {
-    if (!this.speelt) return;
+    if (!this.speelt) { this._start = null; return; }
     this.pos = this.tijd;
     this.stop();
   }
 
   stop(einde = false) {
+    this._start = null;
     if (this.speelt && !einde) this.pos = this.tijd;
     this.speelt = false;
     cancelAnimationFrame(this.raf);
@@ -236,7 +248,7 @@ export class Speler {
   }
 
   async spring(t) {
-    const was = this.speelt;
+    const was = this.bezig;
     this.stop();
     this.pos = klem(t, 0, this.duur);
     if (was) return this.speel(this.pos);

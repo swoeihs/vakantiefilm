@@ -432,9 +432,11 @@ async function zetLetter(bpm) {
   $('letter-noot').textContent = noot;
   if (!speler.speelt) speler.teken(speler.pos);
 }
+let bouwNaOpname = false;
 function bouwFilm() {
   const m = st.muziek?.analyse;
   if (!m) return;
+  if (opnemen) { bouwNaOpname = true; return; } // een lopende opname niet afbreken
   leesFormulier();
   try {
     scoorClips(st.clips);
@@ -516,24 +518,34 @@ $('maak').addEventListener('click', () => { ac.resume(); bouwFilm(); $('stap-fil
 $('variant').addEventListener('click', () => { speler.stop(); st.seed = (st.seed + 7919) | 0; bouwFilm(); });
 
 async function speelPauze() {
-  if (speler.speelt) speler.pauzeer();
-  else { $('groot-play').hidden = true; await speler.speel(); }
+  if (opnemen) return;
+  if (speler.bezig) speler.pauzeer();
+  else { const p = speler.speel(); werkPlayBij(); await p; } // knop meteen om, ook als het starten even duurt
   werkPlayBij();
 }
 function werkPlayBij() {
-  $('play').textContent = speler.speelt ? '❚❚' : '▶';
-  $('play').setAttribute('aria-label', speler.speelt ? 'Pauzeren' : 'Afspelen');
-  $('groot-play').hidden = speler.speelt;
+  $('play').textContent = speler.bezig ? '❚❚' : '▶';
+  $('play').setAttribute('aria-label', speler.bezig ? 'Pauzeren' : 'Afspelen');
+  $('groot-play').hidden = speler.bezig;
 }
 $('play').addEventListener('click', speelPauze);
 $('groot-play').addEventListener('click', speelPauze);
 $('film').addEventListener('click', () => { if (!opnemen) speelPauze(); });
 speler.bijTijd = (t) => { toonTijd(t); tekenTijdlijn(t); };
 speler.bijEinde = () => { werkPlayBij(); };
+// maar een venster van de app tegelijk speelt af
+const geluid = 'BroadcastChannel' in window ? new BroadcastChannel('vakantiefilm-geluid') : null;
+function pauzeerVoorbeeld() { if (!opnemen && speler.bezig) { speler.pauzeer(); werkPlayBij(); } }
+speler.bijStart = () => { geluid?.postMessage('start'); };
+if (geluid) geluid.onmessage = pauzeerVoorbeeld;
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauzeerVoorbeeld(); });
+window.addEventListener('pagehide', pauzeerVoorbeeld);
 $('tijdlijn').addEventListener('click', async (e) => {
   if (!st.plan || opnemen) return;
   const r = e.currentTarget.getBoundingClientRect();
-  await speler.spring((e.clientX - r.left) / r.width * st.plan.eind);
+  const p = speler.spring((e.clientX - r.left) / r.width * st.plan.eind);
+  werkPlayBij();
+  await p;
   werkPlayBij();
 });
 document.addEventListener('keydown', (e) => {
@@ -578,6 +590,7 @@ $('export').addEventListener('click', async () => {
     $('export-stop').hidden = true;
     werkKnoppenBij();
     werkPlayBij();
+    if (bouwNaOpname) { bouwNaOpname = false; bouwFilm(); }
   }
 });
 $('export-stop').addEventListener('click', () => { speler.afbreken = true; });
